@@ -1531,6 +1531,70 @@ Some hosts support pre-authorizing tools in metadata. The open `allowed-tools` f
 
 Prefer minimum permissions. Separate read-only inspection from writes. Require explicit approval for publishing, deletion, deployment, financial transactions, or external communication.
 
+#### Exercise on detecting changes after quote approval
+
+A video planning skill can read a public model catalog and prepare a quote while a separate action
+would submit a billable generation request. Bind approval to the exact normalized parameters and
+the rate used in the quote. If either changes before submission, show the revised plan and ask for
+approval again.
+
+For example, the [public model catalog](https://gikyapi.com/api/catalog) from [Giky API](https://gikyapi.com/) represents some video rates
+per second and reports the rate revision. The following offline exercise uses invented rates,
+a synthetic asset identifier, and a single fixed currency. It needs Python 3.11+ and performs
+no network requests. Save the snippet as `approval_check.py` and run `python3 approval_check.py`.
+
+```python
+import hashlib
+import json
+from decimal import Decimal
+
+
+def plan_fingerprint(plan):
+    # The plan is built by trusted code with normalized parameters and rate fields.
+    canonical = json.dumps(plan, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def estimate(plan):
+    rate = Decimal(plan["usd_per_second"])
+    return f"{rate * plan['duration_seconds']:.2f} USD"
+
+
+approved = {
+    "model": "example-video-model",
+    "operation": "image-to-video",
+    "reference_asset_id": "synthetic-asset-01",
+    "resolution": "1080p",
+    "duration_seconds": 5,
+    "usd_per_second": "0.20",
+    "rate_revision": 1,
+}
+approved_fingerprint = plan_fingerprint(approved)
+
+same_plan = dict(reversed(list(approved.items())))
+assert plan_fingerprint(same_plan) == approved_fingerprint
+
+new_price = {**approved, "usd_per_second": "0.24", "rate_revision": 2}
+assert plan_fingerprint(new_price) != approved_fingerprint
+assert estimate(approved) == "1.00 USD"
+assert estimate(new_price) == "1.20 USD"
+
+different_asset = {**approved, "reference_asset_id": "synthetic-asset-02"}
+assert estimate(different_asset) == estimate(approved)
+assert plan_fingerprint(different_asset) != approved_fingerprint
+print(f"Approved {estimate(approved)}. Revised {estimate(new_price)}. Approval required again.")
+```
+
+The run prints this message.
+
+```text
+Approved 1.00 USD. Revised 1.20 USD. Approval required again.
+```
+
+A fingerprint detects drift. The host still needs an authenticated approval record and an
+execution gate. In a real workflow, include every field that changes the action or its cost and
+check the provider's current terms and estimate rules before issuing a write.
+
 ### Threat 4: dependency drift
 
 A five-line wrapper around `npx something@latest` is not a five-line trust surface. It includes a moving package graph and install-time behavior. Prefer standard-library implementations for small tasks, pin dependencies and source revisions where practical, and document what must be available.
